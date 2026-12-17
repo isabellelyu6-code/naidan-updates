@@ -45,6 +45,13 @@ jobs:
           if (-not (Test-Path "dist/奶蛋/_internal/assets/costumes")) { throw "Packaged app is missing costumes" }
           $costumeCount = (Get-ChildItem "dist/奶蛋/_internal/assets/costumes" -Filter "*.png").Count
           if ($costumeCount -lt 26) { throw "Packaged app has only $costumeCount costume images; expected at least 26" }
+      - name: Smoke test packaged app
+        shell: pwsh
+        run: |
+          $p = Start-Process "dist/奶蛋/奶蛋.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Smoke test timed out" }
+          if (Test-Path smoke-error.txt) { Get-Content smoke-error.txt }
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
       - name: Create ZIP
         shell: pwsh
         run: Compress-Archive -Path "dist/奶蛋" -DestinationPath "naidan-windows.zip" -Force
@@ -59,5 +66,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag "naidan-windows.zip" --clobber
           } else {
-            gh release create $tag "naidan-windows.zip" --title "奶蛋 $tag" --notes "改用文件夹版 ZIP，降低 Windows Defender 对单文件打包的误报概率，并支持 ZIP 自动更新。"
+            gh release create $tag "naidan-windows.zip" --title "奶蛋 $tag" --notes "新菜单和设置界面；迷你蛋能显示气泡和倒计时；查天气不再卡住；提醒改为气泡加系统通知。"
           }

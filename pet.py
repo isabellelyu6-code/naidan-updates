@@ -235,10 +235,11 @@ class FuzzyPet(QWidget):
         for item in self.data.get("saved_timers",[]):
             try:
                 deadline=float(item["deadline"]); label=str(item["label"])
-                if deadline>wall:self.timers.append((deadline,label))
+                self.timers.append((deadline,label))  # 关着的时候到点的，打开后补提醒
             except (KeyError,TypeError,ValueError):pass
         try:self.stopwatch_started=float(self.data["stopwatch_started"]) if self.data.get("stopwatch_started") else None
         except (TypeError,ValueError):self.stopwatch_started=None
+        self.alarm_text=""; self.weather_signals=UpdateSignals(); self.weather_signals.checked.connect(self.weather_finished)
         self.notes_window=None; self.update_signals=UpdateSignals(); self.update_signals.checked.connect(self.update_check_finished); self.update_signals.downloaded.connect(self.update_download_finished); self.update_info=None; self.update_busy=False
         self.record_watch_started=0.; self.record_candidate=None; self.record_size=-1; self.record_stable=0; self.size_window=None; self.settings_window=None; self.timer_window=None
         self.apply_window_mode(False);self.setWindowOpacity(float(self.data.get("opacity",100))/100);self.schedule_chatter()
@@ -323,8 +324,15 @@ class FuzzyPet(QWidget):
         if getattr(self,"tray_clickthrough",None):self.tray_clickthrough.setChecked(bool(enabled))
         self.say("已开启点击穿透，可从托盘关闭。" if enabled else "已关闭点击穿透。","happy",5)
     def set_quiet(self,enabled):
-        self.paused=bool(enabled);self.data["quiet"]=self.paused;self.walking=False;self.rolling_until=0.;self.roll_speed=0.;self.save_data();self.say("安静奶蛋会留在这里陪你。" if self.paused else "奶蛋又可以四处活动啦。","happy",5)
-        if getattr(self,"tray_quiet",None):self.tray_quiet.setChecked(self.paused)
+        self.data["quiet"]=bool(enabled);self.paused=bool(enabled) or self.tiny_mode;self.walking=False;self.rolling_until=0.;self.roll_speed=0.;self.save_data();self.say("安静奶蛋会留在这里陪你。" if enabled else "奶蛋又可以四处活动啦。","happy",5)
+        if getattr(self,"tray_quiet",None):self.tray_quiet.setChecked(bool(enabled))
+    def ring(self,message):
+        QApplication.beep(); QTimer.singleShot(350,QApplication.beep); QTimer.singleShot(700,QApplication.beep)
+        previous=self.alarm_text.replace("\n（点一下知道啦）","")
+        self.alarm_text=(previous+"\n" if previous else "")+message+"\n（点一下知道啦）"
+        self.hop_started=time.monotonic()
+        if getattr(self,"tray",None):self.tray.showMessage("奶蛋提醒你",message,QSystemTrayIcon.Information,10000)
+        self.fit_tiny(); self.update()
     def save_timer_state(self):
         self.data["saved_timers"]=[{"deadline":deadline,"label":label} for deadline,label in self.timers]
         self.data["stopwatch_started"]=self.stopwatch_started; self.save_data()
@@ -346,7 +354,7 @@ class FuzzyPet(QWidget):
             self.rolling_until=0.;self.roll_speed=0.;self.roll_spin_speed=0.;self.roll_angle=0.
         for deadline,message in self.timers[:]:
             if wall>=deadline:
-                self.timers.remove((deadline,message)); timers_changed=True; QApplication.beep(); QTimer.singleShot(350,QApplication.beep); QTimer.singleShot(700,QApplication.beep); self.say(message,"happy",8); QMessageBox.information(None,"奶蛋提醒你",message)
+                self.timers.remove((deadline,message)); timers_changed=True; self.ring(message)
         if timers_changed:self.save_timer_state()
         if now>=self.next_chatter and self.data.get("chatter","low")!="off":
             lines=[("今天也要照顾好自己呀。","happy"),("你现在在忙什么呢？","shock"),("要记得喝水哦。","happy"),("累了就休息一下吧。","shy"),("奶蛋在这里陪你。","heart"),("今天也辛苦啦，摸摸你。","heart"),("我偷偷给你存了一点好运。","shy"),("先伸个懒腰，再继续努力吧。","happy"),("奶蛋刚刚是不是又可爱了一点？","shy"),("别担心，慢慢来就好。","happy"),("完成一件事就很了不起啦！","happy"),("给你一个软乎乎的抱抱。","heart")]
@@ -373,12 +381,17 @@ class FuzzyPet(QWidget):
                 if x<=b.left() or x>=b.right()-self.width()+1: self.move_dx*=-1; x=max(b.left(),min(x,b.right()-self.width()+1))
                 if y<=b.top() or y>=b.bottom()-self.height()+1: self.move_dy*=-1; y=max(b.top(),min(y,b.bottom()-self.height()+1))
                 self.move(x,y)
-        self.update()
+        self.fit_tiny(); self.update()
     def paintEvent(self,event):
         now=time.monotonic(); p=QPainter(self); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.tiny_mode:
             frame=self.frames["roll"].scaled(64,64,Qt.KeepAspectRatio,Qt.SmoothTransformation)
-            p.drawPixmap((self.width()-frame.width())//2,(self.height()-frame.height())//2,frame); return
+            egg_x=self.width()-78+(78-frame.width())//2; egg_y=self.height()-78+(78-frame.height())//2
+            p.drawPixmap(egg_x,egg_y,frame)
+            text=self.shown_text()
+            if text:
+                w,h=self.bubble_size(text); self.draw_bubble(p,text,QRectF(self.width()-w-4,self.height()-78-h,w,h))
+            return
         rolling=now<self.rolling_until
         costume=self.current_costume if self.data.get("costume_mode")!="none" else "none"
         if not rolling and costume in self.costume_frames and self.expression not in ("heart","angel","rest"):
@@ -404,29 +417,43 @@ class FuzzyPet(QWidget):
         else: p.drawPixmap(x,y,frame)
         if self.expression not in ("normal","heart","angel","rest") and now>=self.rolling_until:
             p.setFont(QFont("Segoe UI Emoji",28)); p.drawText(QRectF(115,205,110,60),Qt.AlignCenter,{"happy":"✨","angry":"💢","cry":"💧","shock":"❗","shy":"💕","cool":"😎","eat":"🍪","sleep":"💤"}.get(self.expression,""))
-        display_text=self.bubble or self.active_timer_text(multiline=False)
+        display_text=self.shown_text()
         if display_text:
-            font=QFont("Microsoft YaHei UI",9); metrics=QFontMetrics(font)
-            measured=metrics.boundingRect(QRect(0,0,260,200),Qt.AlignCenter|Qt.TextWordWrap,display_text)
-            bubble_w=min(280,max(24,measured.width()+18)); bubble_h=max(24,measured.height()+10)
-            bubble_y=max(4,y-bubble_h-5); r=QRectF((self.width()-bubble_w)/2,bubble_y,bubble_w,bubble_h)
-            p.setBrush(QColor(255,255,255,238)); p.setPen(QPen(QColor(240,180,55),2)); p.drawRoundedRect(r,10,10); p.setPen(QColor(55,45,35)); p.setFont(font); p.drawText(r.adjusted(8,5,-8,-5),Qt.AlignCenter|Qt.TextWordWrap,display_text)
+            bubble_w,bubble_h=self.bubble_size(display_text)
+            self.draw_bubble(p,display_text,QRectF((self.width()-bubble_w)/2,max(4,y-bubble_h-5),bubble_w,bubble_h))
+    def shown_text(self):return self.alarm_text or self.bubble or self.active_timer_text(multiline=False)
+    def bubble_size(self,text):
+        measured=QFontMetrics(QFont("Microsoft YaHei UI",9)).boundingRect(QRect(0,0,260,400),Qt.AlignCenter|Qt.TextWordWrap,text)
+        return min(280,max(24,measured.width()+18)),max(24,measured.height()+10)
+    def draw_bubble(self,p,text,r):
+        p.setBrush(QColor(255,255,255,238)); p.setPen(QPen(QColor(249,218,139),2)); p.drawRoundedRect(r,10,10); p.setPen(QColor(69,57,40)); p.setFont(QFont("Microsoft YaHei UI",9)); p.drawText(r.adjusted(8,5,-8,-5),Qt.AlignCenter|Qt.TextWordWrap,text)
+    def fit_tiny(self):
+        """迷你蛋有话要说时把窗口撑大，蛋本身的位置不动。"""
+        if not self.tiny_mode:return
+        text=self.shown_text(); w,h=(78,78)
+        if text:
+            bw,bh=self.bubble_size(text); w,h=max(78,bw+8),78+bh
+        if (w,h)!=(self.width(),self.height()):
+            right=self.x()+self.width(); bottom=self.y()+self.height(); self.setFixedSize(w,h); self.move(right-w,bottom-h)
     def say(self,text,expression="happy",seconds=4,speech_text=None):
         self.bubble=text; self.bubble_until=time.monotonic()+seconds; self.expression=expression; self.expression_until=time.monotonic()+seconds; self.walking=False; self.last_interaction=time.monotonic()
         if self.data.get("speak"):self.speak_text(speech_text or (JAPANESE_LINES.get(text,text) if self.data.get("voice_language")=="ja" else text))
-        self.update()
+        self.fit_tiny(); self.update()
     def start_roll(self,speed=9,seconds=2.6):
         self.walking=False; self.roll_speed=speed; self.roll_spin_speed=(14.0 if abs(speed)<1 else speed*2.4); self.rolling_until=time.monotonic()+seconds; self.last_interaction=time.monotonic()
     def set_expression(self,name):
         text={"happy":"耶！","angry":"哼！再点我就生气啦","cry":"呜呜……","shock":"欸？！","shy":"嘿嘿……","cool":"今天也很酷。","eat":"嚼嚼嚼……","sleep":"晚安啦 Zzz","rest":"抱着枕头休息一下吧。","heart":"送你一颗心！","angel":"今天是天使蛋。"}.get(name,"你好呀"); self.say(text,name,5 if name=="rest" else 3); self.hop_started=time.monotonic()
-    def weather(self): self.say("正在看看窗外……","shock",10); QTimer.singleShot(20,self.fetch_weather)
-    def fetch_weather(self):
+    def weather(self):
+        self.say("正在看看窗外……","shock",20); threading.Thread(target=self.fetch_weather,args=(self.data["city"],),daemon=True).start()
+    def weather_finished(self,result):self.say(result[0],result[1],9)
+    def fetch_weather(self,name):
         try:
-            city=urllib.parse.quote(self.data["city"]); geo=json.load(urllib.request.urlopen(f"https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1&language=zh&format=json",timeout=8)); place=geo["results"][0]
+            city=urllib.parse.quote(name); geo=json.load(urllib.request.urlopen(f"https://geocoding-api.open-meteo.com/v1/search?name={city}&count=1&language=zh&format=json",timeout=8)); place=geo["results"][0]
             url=("https://api.open-meteo.com/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m,apparent_temperature,weather_code&daily=precipitation_probability_max&timezone=auto").format(**place); w=json.load(urllib.request.urlopen(url,timeout=8)); c=w["current"]
             codes={0:"晴",1:"大致晴朗",2:"多云",3:"阴",45:"有雾",51:"毛毛雨",53:"毛毛雨",55:"较强毛毛雨",61:"小雨",63:"中雨",65:"大雨",71:"小雪",73:"中雪",75:"大雪",80:"阵雨",81:"阵雨",82:"强阵雨",95:"雷雨"}; rain=w["daily"]["precipitation_probability_max"][0]
-            self.say(f"{self.data['city']}：{codes.get(c['weather_code'],'天气变化')}，{c['temperature_2m']:.0f}°C，体感 {c['apparent_temperature']:.0f}°C。今天最高降雨概率 {rain}% 。","happy",9)
-        except Exception: self.say("天气暂时没查到，请检查网络再试试。","cry",6)
+            result=(f"{name}：{codes.get(c['weather_code'],'天气变化')}，{c['temperature_2m']:.0f}°C，体感 {c['apparent_temperature']:.0f}°C。今天最高降雨概率 {rain}% 。","happy")
+        except Exception: result=("天气暂时没查到，请检查网络再试试。","cry")
+        self.weather_signals.checked.emit(result)
     def overview(self):
         n=datetime.now(); self.say(n.strftime("今天是 %Y年%m月%d日，星期")+"一二三四五六日"[n.weekday()]+n.strftime("。现在 %H:%M。"),"happy",7)
     def add_timer(self,mins,label="倒计时结束啦！"): self.timers.append((time.time()+mins*60,label)); self.save_timer_state(); self.say(f"好的，{mins} 分钟后提醒你。")
@@ -640,7 +667,7 @@ class FuzzyPet(QWidget):
             self.normal_pos=self.pos(); self.tiny_mode=True; self.paused=True; self.walking=False; self.setFixedSize(78,78)
             b=self.bounds(); self.move(b.right()-self.width()+1,b.bottom()-self.height()+1)
         else:
-            self.tiny_mode=False; self.setFixedSize(330,350); self.move(self.normal_pos); self.paused=bool(self.data.get("quiet")); self.update_window_size()
+            self.tiny_mode=False; w,h=self.render_size(); self.setFixedSize(max(330,w+50),max(350,h+105)); self.move(self.normal_pos); self.paused=bool(self.data.get("quiet")); self.update_window_size()
         self.update()
     def show_size_settings(self):
         if self.tiny_mode:self.toggle_tiny()
@@ -712,9 +739,11 @@ class FuzzyPet(QWidget):
             e.accept()
     def mouseReleaseEvent(self,e):
         if e.button()!=Qt.LeftButton:return
+        if self.alarm_text and not self.dragging:
+            self.alarm_text="";self.fit_tiny();self.update();e.accept();return
         if self.dragging:
             self.dragging=False;self.walking=False;self.rolling_until=0.;self.roll_speed=0.;self.next_decision=time.monotonic()+8;self.last_interaction=time.monotonic()
-        elif time.monotonic()-self.press_time<1:
+        elif time.monotonic()-self.press_time<1 and not self.tiny_mode:
             if self.data.get("click_action")=="costume":
                 if self.action_active():self.stop_current_action()
                 self.random_click_interaction()
@@ -791,10 +820,24 @@ class FuzzyPet(QWidget):
         city,ok=QInputDialog.getText(self,"天气城市","输入城市英文名：",text=self.data["city"])
         if ok and city.strip():self.data["city"]=city.strip();self.save_data();self.say("天气城市改成 "+city.strip()+" 啦！")
 
+def smoke_test(app):
+    """打包后自检：在临时目录里把主要界面都打开一遍。"""
+    global DATA
+    try:
+        DATA=Path(tempfile.mkdtemp())/"pet_data.json"
+        pet=FuzzyPet(); pet.show(); pet.say("自检"); pet.ring("自检"); app.processEvents()
+        menu,_=pet.build_menu()
+        for window in (SettingsWindow(pet),TimerWindow(pet),NotesWindow(pet),ShortcutsWindow(pet)):window.show(); app.processEvents(); window.close()
+        pet.toggle_tiny(); app.processEvents(); pet.grab()
+    except BaseException:
+        import traceback; Path("smoke-error.txt").write_text(traceback.format_exc(),encoding="utf-8"); return 1
+    return 0
 def main():
     if os.name=="nt":
         try:
             import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Naidan.DesktopPet.v2")
         except (AttributeError,OSError):pass
-    app=QApplication(sys.argv);apply_theme(app);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False);pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
+    app=QApplication(sys.argv);apply_theme(app);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False)
+    if "--smoke-test" in sys.argv:sys.exit(smoke_test(app))
+    pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
 if __name__=="__main__":main()
