@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, 
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget
 
 SCRIPT_ROOT=Path(__file__).resolve().parent; ROOT=Path(getattr(sys,"_MEIPASS",SCRIPT_ROOT)); ASSETS=ROOT/"assets"
-APP_VERSION="2.5.4"
+APP_VERSION="2.6.0"
 # A GitHub Releases API endpoint will be inserted after the user's publishing
 # repository is connected. pet_data.json can override it with update_api_url.
 UPDATE_API_URL="https://api.github.com/repos/isabellelyu6-code/naidan-updates/releases/latest"
@@ -234,6 +234,7 @@ class FuzzyPet(QWidget):
         self.record_watch_started=0.; self.record_candidate=None; self.record_size=-1; self.record_stable=0; self.size_window=None; self.settings_window=None; self.timer_window=None
         self.apply_window_mode(False);self.setWindowOpacity(float(self.data.get("opacity",100))/100);self.schedule_chatter()
         self.update_window_size(); b=QApplication.primaryScreen().availableGeometry(); self.move(b.right()-self.width()-25,b.bottom()-self.height()+5)
+        self.toggle_tiny()
         self.timer=QTimer(self); self.timer.setInterval(40); self.timer.timeout.connect(self.tick); self.timer.start()
         if self.data.get("auto_update",True): QTimer.singleShot(3500,lambda:self.check_for_updates(False))
     def save_data(self):
@@ -628,7 +629,7 @@ class FuzzyPet(QWidget):
     def toggle_tiny(self):
         if not self.tiny_mode:
             self.normal_pos=self.pos(); self.tiny_mode=True; self.paused=True; self.walking=False; self.setFixedSize(78,78)
-            b=self.bounds(); self.move(b.right()-self.width()+1,b.top()+(b.height()-self.height())//2)
+            b=self.bounds(); self.move(b.right()-self.width()+1,b.bottom()-self.height()+1)
         else:
             self.tiny_mode=False; self.setFixedSize(330,350); self.move(self.normal_pos); self.paused=bool(self.data.get("quiet")); self.update_window_size()
         self.update()
@@ -652,22 +653,28 @@ class FuzzyPet(QWidget):
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
                 winreg.QueryValueEx(key,"奶蛋"); return True
         except OSError:return False
+    def set_autostart(self,enabled):
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            if not enabled:
+                try:winreg.DeleteValue(key,"奶蛋")
+                except FileNotFoundError:pass
+                return
+            if getattr(sys,"frozen",False):command=f'"{sys.executable}"'
+            else:
+                pythonw=Path(sys.executable).with_name("pythonw.exe"); executable=pythonw if pythonw.exists() else Path(sys.executable)
+                command=f'"{executable}" "{SCRIPT_ROOT/"pet.py"}"'
+            winreg.SetValueEx(key,"奶蛋",0,winreg.REG_SZ,command)
+    def enable_autostart_once(self):
+        # 默认开启开机自启，只做一次；之后用户关掉就一直保持关闭。
+        if os.name!="nt" or self.data.get("autostart_initialized"):return
+        try:self.set_autostart(True)
+        except OSError:return
+        self.data["autostart_initialized"]=True;self.save_data()
     def toggle_autostart(self):
         if os.name!="nt":self.say("开机启动设置仅支持 Windows。","shock",5);return
         try:
-            import winreg
-            key=winreg.CreateKey(winreg.HKEY_CURRENT_USER,r"Software\Microsoft\Windows\CurrentVersion\Run")
-            if self.autostart_enabled():
-                try:winreg.DeleteValue(key,"奶蛋")
-                except OSError:pass
-                enabled=False
-            else:
-                if getattr(sys,"frozen",False):command=f'"{sys.executable}"'
-                else:
-                    pythonw=Path(sys.executable).with_name("pythonw.exe"); executable=pythonw if pythonw.exists() else Path(sys.executable)
-                    command=f'"{executable}" "{SCRIPT_ROOT/"pet.py"}"'
-                winreg.SetValueEx(key,"奶蛋",0,winreg.REG_SZ,command); enabled=True
-            winreg.CloseKey(key)
+            enabled=not self.autostart_enabled();self.set_autostart(enabled)
             if getattr(self,"tray_autostart",None):self.tray_autostart.setChecked(enabled)
             self.say("已开启开机自动启动。" if enabled else "已关闭开机自动启动。","happy",5)
         except OSError:self.say("无法修改开机启动设置。","cry",5)
@@ -768,5 +775,5 @@ def main():
         try:
             import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Naidan.DesktopPet.v2")
         except (AttributeError,OSError):pass
-    app=QApplication(sys.argv);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False);pet=FuzzyPet();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
+    app=QApplication(sys.argv);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False);pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
 if __name__=="__main__":main()
