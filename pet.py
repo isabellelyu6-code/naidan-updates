@@ -6,10 +6,12 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPen, QPixmap, QTransform
-from PySide6.QtWidgets import QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QSystemTrayIcon, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget
+
+from ui import Toggle, apply_theme, icon, new_menu, submenu
 
 SCRIPT_ROOT=Path(__file__).resolve().parent; ROOT=Path(getattr(sys,"_MEIPASS",SCRIPT_ROOT)); ASSETS=ROOT/"assets"
-APP_VERSION="2.6.0"
+APP_VERSION="2.7.0"
 # A GitHub Releases API endpoint will be inserted after the user's publishing
 # repository is connected. pet_data.json can override it with update_api_url.
 UPDATE_API_URL="https://api.github.com/repos/isabellelyu6-code/naidan-updates/releases/latest"
@@ -119,35 +121,42 @@ class SizeWindow(QWidget):
 
 class SettingsWindow(QWidget):
     def __init__(self,pet):
-        super().__init__(); self.pet=pet; self.setWindowTitle("奶蛋设置中心"); self.setMinimumWidth(430); layout=QVBoxLayout(self)
-        appearance=QGroupBox("外观"); form=QFormLayout(appearance); self.sliders={}
+        super().__init__(); self.pet=pet; self.setWindowTitle("奶蛋设置中心"); self.setFixedWidth(470); layout=QVBoxLayout(self); layout.setContentsMargins(16,16,16,14); layout.setSpacing(12)
+        tabs=QTabWidget(); tabs.tabBar().setDrawBase(False); layout.addWidget(tabs)
+        def page(title):
+            widget=QWidget(); widget.setObjectName("page"); form=QFormLayout(widget); form.setContentsMargins(18,18,18,18); form.setVerticalSpacing(14); form.setHorizontalSpacing(16); form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow); tabs.addTab(widget,title); return form
+        form=page("外观"); self.sliders={}
         for text,key,low,high in (("整体大小","pet_scale",50,160),("横向宽度","width_scale",50,150),("纵向高度","height_scale",50,150),("透明度","opacity",40,100)):
-            row=QHBoxLayout(); slider=QSlider(Qt.Horizontal); slider.setRange(low,high); slider.setValue(int(pet.data.get(key,70 if key=="pet_scale" else 100))); value=QLabel(f"{slider.value()}%"); value.setFixedWidth(45)
+            row=QHBoxLayout(); slider=QSlider(Qt.Horizontal); slider.setRange(low,high); slider.setValue(int(pet.data.get(key,70 if key=="pet_scale" else 100))); value=QLabel(f"{slider.value()}%"); value.setFixedWidth(42)
             slider.valueChanged.connect(lambda v,k=key,l=value:self.slider_changed(k,v,l)); row.addWidget(slider);row.addWidget(value);form.addRow(text,row);self.sliders[key]=slider
         self.layer=QComboBox();self.layer.addItems(["始终置顶","普通窗口层级","置于其他窗口下方"]);self.layer.setCurrentIndex({"top":0,"normal":1,"bottom":2}.get(pet.data.get("layer_mode"),0));self.layer.currentIndexChanged.connect(self.layer_changed);form.addRow("奶蛋图层",self.layer)
-        color_row=QHBoxLayout();self.color_mode=QComboBox();self.color_mode.addItems(["默认黄色","自选肤色","彩虹平滑轮换"]);self.color_mode.setCurrentIndex({"default":0,"custom":1,"rainbow":2}.get(pet.data.get("skin_mode"),0));self.color_mode.currentIndexChanged.connect(self.color_mode_changed);pick=QPushButton("选择颜色…");pick.clicked.connect(self.pick_color);color_row.addWidget(self.color_mode);color_row.addWidget(pick);form.addRow("身体颜色",color_row)
-        layout.addWidget(appearance)
-        behaviour=QGroupBox("活动方式"); bform=QFormLayout(behaviour)
-        self.quiet=QCheckBox("固定在原地，但仍会做表情和说话");self.quiet.setChecked(bool(pet.data.get("quiet")));self.quiet.toggled.connect(pet.set_quiet);bform.addRow("安静奶蛋",self.quiet)
-        self.locked=QCheckBox("禁止拖动奶蛋");self.locked.setChecked(bool(pet.data.get("position_locked")));self.locked.toggled.connect(lambda v:self.set_value("position_locked",v));bform.addRow("位置锁定",self.locked)
-        self.clickthrough=QCheckBox("鼠标点击穿过奶蛋（从托盘关闭）");self.clickthrough.setChecked(bool(pet.data.get("click_through")));self.clickthrough.toggled.connect(pet.set_click_through);bform.addRow("点击穿透",self.clickthrough)
+        color_row=QHBoxLayout();self.color_mode=QComboBox();self.color_mode.addItems(["默认黄色","自选肤色","彩虹平滑轮换"]);self.color_mode.setCurrentIndex({"default":0,"custom":1,"rainbow":2}.get(pet.data.get("skin_mode"),0));self.color_mode.currentIndexChanged.connect(self.color_mode_changed);pick=QPushButton("选颜色…");pick.clicked.connect(self.pick_color);color_row.addWidget(self.color_mode,1);color_row.addWidget(pick);form.addRow("身体颜色",color_row)
+        reset=QPushButton("恢复默认外观");reset.clicked.connect(self.reset_appearance);form.addRow("",reset)
+        bform=page("行为")
+        self.quiet=Toggle("安静奶蛋（不走动，仍会说话）");self.quiet.setChecked(bool(pet.data.get("quiet")));self.quiet.toggled.connect(pet.set_quiet);bform.addRow(self.quiet)
+        self.locked=Toggle("锁定位置（禁止拖动）");self.locked.setChecked(bool(pet.data.get("position_locked")));self.locked.toggled.connect(lambda v:self.set_value("position_locked",v));bform.addRow(self.locked)
+        self.clickthrough=Toggle("点击穿透（可从托盘关闭）");self.clickthrough.setChecked(bool(pet.data.get("click_through")));self.clickthrough.toggled.connect(pet.set_click_through);bform.addRow(self.clickthrough)
         self.click_action=QComboBox();self.click_action.addItems(["不触发任何变化","只随机表情","只随机装扮（每点一次换一个）","随机表情和动作","表情、动作和装扮全部随机"]);self.click_action.setCurrentIndex({"none":0,"expression":1,"costume":2,"expression_action":3,"all":4}.get(pet.data.get("click_action","all"),4));self.click_action.currentIndexChanged.connect(lambda i:self.set_value("click_action",("none","expression","costume","expression_action","all")[i]));bform.addRow("单击奶蛋",self.click_action)
-        self.chatter=QComboBox();self.chatter.addItems(["关闭","低","中","高"]);self.chatter.setCurrentIndex({"off":0,"low":1,"medium":2,"high":3}.get(pet.data.get("chatter"),1));self.chatter.currentIndexChanged.connect(self.chatter_changed);bform.addRow("主动说话频率",self.chatter)
+        self.chatter=QComboBox();self.chatter.addItems(["关闭","低","中","高"]);self.chatter.setCurrentIndex({"off":0,"low":1,"medium":2,"high":3}.get(pet.data.get("chatter"),1));self.chatter.currentIndexChanged.connect(self.chatter_changed);bform.addRow("说话频率",self.chatter)
         self.screen=QComboBox();self.screen.addItems(["只在当前显示器","允许跨显示器"]);self.screen.setCurrentIndex(0 if pet.data.get("screen_mode","current")=="current" else 1);self.screen.currentIndexChanged.connect(lambda i:self.set_value("screen_mode","current" if i==0 else "all"));bform.addRow("活动范围",self.screen)
-        layout.addWidget(behaviour)
-        costume=QGroupBox("装扮");cform=QFormLayout(costume)
+        cform=page("装扮")
         self.costume_mode=QComboBox();self.costume_mode.addItems(["保持原味","永远保持原始奶蛋","固定装扮","随机轮换"]);self.costume_mode.setCurrentIndex({"none":0,"locked_original":1,"fixed":2,"random":3}.get(pet.data.get("costume_mode"),0));self.costume_mode.currentIndexChanged.connect(self.costume_mode_changed);cform.addRow("换装方式",self.costume_mode)
         self.costume_category=QComboBox();self.costume_category.addItems(list(COSTUME_CATEGORIES));self.costume_category.currentTextChanged.connect(self.costume_category_changed);cform.addRow("装扮类别",self.costume_category)
         self.costume=QComboBox();self.costume.currentTextChanged.connect(self.costume_changed);cform.addRow("当前装扮",self.costume)
         current_key=pet.data.get("costume","none");category=next((c for c,keys in COSTUME_CATEGORIES.items() if current_key in keys),"原始与特殊");self.costume_category.setCurrentText(category);self.costume_category_changed(category);self.costume.setCurrentText(COSTUMES.get(current_key,COSTUMES["none"]))
-        layout.addWidget(costume)
-        voice=QGroupBox("语音");vform=QFormLayout(voice)
-        self.speech=QCheckBox("开启语音播报");self.speech.setChecked(bool(pet.data.get("speak")));self.speech.toggled.connect(lambda v:self.set_value("speak",v));vform.addRow(self.speech)
+        vform=page("语音")
+        self.speech=Toggle("开启语音播报");self.speech.setChecked(bool(pet.data.get("speak")));self.speech.toggled.connect(lambda v:self.set_value("speak",v));vform.addRow(self.speech)
         self.voice=QComboBox(); voices=pet.available_voices();self.voice.addItems(["系统默认"]+voices);saved=pet.data.get("voice","");self.voice.setCurrentText(saved if saved in voices else "系统默认");self.voice.currentTextChanged.connect(lambda v:self.set_value("voice","" if v=="系统默认" else v));vform.addRow("声音",self.voice)
         self.voice_language=QComboBox();self.voice_language.addItems(["中文","日语（气泡仍为中文）"]);self.voice_language.setCurrentIndex(1 if pet.data.get("voice_language")=="ja" else 0);self.voice_language.currentIndexChanged.connect(lambda i:self.set_value("voice_language","ja" if i else "zh"));vform.addRow("播报语言",self.voice_language)
         self.rate=QSpinBox();self.rate.setRange(-5,5);self.rate.setValue(int(pet.data.get("voice_rate",0)));self.rate.valueChanged.connect(lambda v:self.set_value("voice_rate",v));vform.addRow("语速",self.rate)
-        preview=QPushButton("试听声音");preview.clicked.connect(lambda:pet.speak_text("你好呀，我是奶蛋。"));vform.addRow(preview);layout.addWidget(voice)
-        row=QHBoxLayout();reset=QPushButton("恢复默认外观");reset.clicked.connect(self.reset_appearance);close=QPushButton("完成");close.clicked.connect(self.close);row.addWidget(reset);row.addStretch();row.addWidget(close);layout.addLayout(row)
+        preview=QPushButton("试听声音");preview.clicked.connect(lambda:pet.speak_text("你好呀，我是奶蛋。"));vform.addRow("",preview)
+        sform=page("系统")
+        autostart=Toggle("开机自动启动");autostart.setChecked(pet.autostart_enabled());autostart.clicked.connect(lambda checked=False:(pet.toggle_autostart(),autostart.setChecked(pet.autostart_enabled())));sform.addRow(autostart)
+        updates=Toggle("启动时自动检查更新");updates.setChecked(bool(pet.data.get("auto_update",True)));updates.clicked.connect(lambda checked=False:pet.toggle_auto_update());sform.addRow(updates)
+        city=QPushButton("修改天气城市…");city.clicked.connect(pet.change_city);sform.addRow("天气",city)
+        check=QPushButton("立即检查更新");check.clicked.connect(lambda checked=False:pet.check_for_updates(True));sform.addRow("版本 "+APP_VERSION,check)
+        previous=QPushButton("恢复到更新前版本…");previous.clicked.connect(pet.restore_previous_version);sform.addRow("",previous)
+        row=QHBoxLayout();close=QPushButton("完成");close.setObjectName("primary");close.clicked.connect(self.close);row.addStretch();row.addWidget(close);layout.addLayout(row)
     def set_value(self,key,value):self.pet.data[key]=value;self.pet.save_data()
     def slider_changed(self,key,value,label):
         label.setText(f"{value}%");self.pet.data[key]=value
@@ -172,7 +181,7 @@ class SettingsWindow(QWidget):
 class TimerWindow(QWidget):
     def __init__(self,pet):
         super().__init__(); self.pet=pet; self.setWindowTitle("奶蛋计时器"); self.setFixedWidth(360); layout=QVBoxLayout(self)
-        self.status=QLabel("没有正在进行的计时"); self.status.setAlignment(Qt.AlignCenter); self.status.setStyleSheet("font-size: 25px; font-weight: 600; padding: 14px; background: #fff7dc; border: 2px solid #efb83f; border-radius: 14px;"); layout.addWidget(self.status)
+        self.status=QLabel("没有正在进行的计时"); self.status.setAlignment(Qt.AlignCenter); self.status.setObjectName("timer"); layout.addWidget(self.status)
         grid=QGridLayout()
         for i,(text,mins) in enumerate((("25 分钟专注",25),("50 分钟专注",50),("5 分钟休息",5))):
             button=QPushButton(text); button.clicked.connect(lambda checked=False,m=mins,t=text:self.start_countdown(m,t)); grid.addWidget(button,i//2,i%2)
@@ -180,7 +189,7 @@ class TimerWindow(QWidget):
         stopwatch=QPushButton("开始/结束正计时"); stopwatch.clicked.connect(self.toggle_stopwatch); grid.addWidget(stopwatch,2,0)
         stop=QPushButton("停止全部计时"); stop.clicked.connect(self.stop_all); grid.addWidget(stop,2,1); layout.addLayout(grid)
         hint=QLabel("关闭窗口不会停止计时；时间会持续显示在奶蛋头顶。可再次从右键菜单打开。")
-        hint.setWordWrap(True); hint.setStyleSheet("color:#666; font-size:11px;"); layout.addWidget(hint)
+        hint.setWordWrap(True); hint.setObjectName("hint"); layout.addWidget(hint)
         self.refresh_timer=QTimer(self); self.refresh_timer.setInterval(250); self.refresh_timer.timeout.connect(self.refresh); self.refresh_timer.start(); self.refresh()
     def start_countdown(self,minutes,label): self.pet.add_timer(minutes,label+"结束啦！"); self.refresh()
     def custom(self): self.pet.custom_timer(False); self.refresh()
@@ -681,14 +690,14 @@ class FuzzyPet(QWidget):
     def setup_tray(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():return
         self.tray=QSystemTrayIcon(QIcon(str(ASSETS/"idle.png")),self); self.tray.setToolTip("奶蛋桌宠")
-        tray_menu=QMenu(); restore=tray_menu.addAction("显示奶蛋"); restore.triggered.connect(self.restore_pet)
-        timer=tray_menu.addAction("打开计时面板"); timer.triggered.connect(self.show_timer_window)
-        tiny=tray_menu.addAction("隐藏成迷你蛋"); tiny.triggered.connect(self.toggle_tiny)
-        tray_menu.addSeparator();settings=tray_menu.addAction("打开设置中心");settings.triggered.connect(self.show_settings)
+        tray_menu=new_menu(); self.tray_menu=tray_menu; restore=tray_menu.addAction(icon("show"),"显示奶蛋"); restore.triggered.connect(self.restore_pet)
+        timer=tray_menu.addAction(icon("clock"),"打开计时面板"); timer.triggered.connect(self.show_timer_window)
+        tiny=tray_menu.addAction(icon("egg"),"隐藏成迷你蛋"); tiny.triggered.connect(self.toggle_tiny)
+        tray_menu.addSeparator();settings=tray_menu.addAction(icon("settings"),"打开设置中心");settings.triggered.connect(self.show_settings)
         quiet=tray_menu.addAction("安静奶蛋");quiet.setCheckable(True);quiet.setChecked(bool(self.data.get("quiet")));quiet.triggered.connect(self.set_quiet);self.tray_quiet=quiet
         clickthrough=tray_menu.addAction("点击穿透");clickthrough.setCheckable(True);clickthrough.setChecked(bool(self.data.get("click_through")));clickthrough.triggered.connect(self.set_click_through);self.tray_clickthrough=clickthrough
-        tray_menu.addSeparator(); self.tray_autostart=tray_menu.addAction("🚀 随 Windows 自动启动"); self.tray_autostart.setCheckable(True); self.tray_autostart.setChecked(self.autostart_enabled()); self.tray_autostart.triggered.connect(lambda checked:self.toggle_autostart())
-        tray_menu.addSeparator(); quit_action=tray_menu.addAction("退出奶蛋"); quit_action.triggered.connect(QApplication.quit)
+        tray_menu.addSeparator(); self.tray_autostart=tray_menu.addAction("随 Windows 自动启动"); self.tray_autostart.setCheckable(True); self.tray_autostart.setChecked(self.autostart_enabled()); self.tray_autostart.triggered.connect(lambda checked:self.toggle_autostart())
+        tray_menu.addSeparator(); quit_action=tray_menu.addAction(icon("quit"),"退出奶蛋"); quit_action.triggered.connect(QApplication.quit)
         self.tray.setContextMenu(tray_menu); self.tray.activated.connect(lambda reason:self.restore_pet() if reason==QSystemTrayIcon.ActivationReason.Trigger else None); self.tray.show()
     def mouseDoubleClickEvent(self,e):
         if self.tiny_mode and e.button()==Qt.LeftButton:self.toggle_tiny();e.accept()
@@ -733,36 +742,48 @@ class FuzzyPet(QWidget):
         elif choice<.9:
             self.hop_started=time.monotonic();self.say(random.choice(("跳一下！","奶蛋弹起来啦！")),"happy",3)
         else:self.start_roll(.01,1.3)
-    def contextMenuEvent(self,e):
-        menu=QMenu(self); callbacks={}
-        act=menu.addMenu("🎭 动作")
-        for label,fn in (("滚一圈",lambda:self.start_roll(8,2.6)),("高速滚走",lambda:self.start_roll(random.choice((-15,15)),3.4)),("原地翻滚",lambda:self.start_roll(.01,1.3)),("跳一下",lambda:setattr(self,"hop_started",time.monotonic()))):callbacks[act.addAction(label)]=fn
-        expr=menu.addMenu("😊 表情")
-        for label,name in (("开心","happy"),("生气","angry"),("哭泣","cry"),("震惊","shock"),("害羞","shy"),("酷酷墨镜","cool"),("吃饼干","eat"),("睡觉","sleep"),("抱枕休息","rest"),("爱心","heart")): callbacks[expr.addAction(label)]=lambda n=name:self.set_expression(n)
-        dress=menu.addMenu("👗 装扮")
-        callbacks[dress.addAction("原味奶蛋（不换装）")]=lambda:self.set_costume_mode("none")
-        callbacks[dress.addAction("锁定原始奶蛋（点击也不换装）")]=lambda:self.set_costume_mode("locked_original")
-        callbacks[dress.addAction("随机换装")]=lambda:self.set_costume_mode("random")
+    def awake(self,fn):
+        """迷你蛋看不到动作和气泡，先恢复大蛋再执行。"""
+        def run():
+            if self.tiny_mode:self.toggle_tiny()
+            fn()
+        return run
+    def build_menu(self):
+        menu=new_menu(self); callbacks={}; wake=self.awake
+        def add(target,label,fn,icon_name=None):
+            action=target.addAction(label)
+            if icon_name:action.setIcon(icon(icon_name))
+            callbacks[action]=fn; return action
+        act=submenu(menu,"动作","action")
+        for label,fn in (("滚一圈",lambda:self.start_roll(8,2.6)),("高速滚走",lambda:self.start_roll(random.choice((-15,15)),3.4)),("原地翻滚",lambda:self.start_roll(.01,1.3)),("跳一下",lambda:setattr(self,"hop_started",time.monotonic()))):add(act,label,wake(fn))
+        expr=submenu(menu,"表情","face")
+        for label,name in (("开心","happy"),("生气","angry"),("哭泣","cry"),("震惊","shock"),("害羞","shy"),("酷酷墨镜","cool"),("吃饼干","eat"),("睡觉","sleep"),("抱枕休息","rest"),("爱心","heart")):add(expr,label,wake(lambda n=name:self.set_expression(n)))
+        dress=submenu(menu,"装扮","dress")
+        add(dress,"原味奶蛋",wake(lambda:self.set_costume_mode("none")))
+        add(dress,"锁定原味（点击也不换）",wake(lambda:self.set_costume_mode("locked_original")))
+        add(dress,"随机换装",wake(lambda:self.set_costume_mode("random")))
         dress.addSeparator()
         for category,keys in COSTUME_CATEGORIES.items():
-            submenu=dress.addMenu(category)
+            child=submenu(dress,category)
             for key in keys:
-                if key!="none":callbacks[submenu.addAction(COSTUMES[key])]=lambda k=key:(self.set_costume_mode("fixed"),self.set_costume(k))
-        info=menu.addMenu("🌦 信息播报"); callbacks[info.addAction(f"{self.data['city']} 天气")]=self.weather; callbacks[info.addAction("当前时间")]=lambda:self.say(datetime.now().strftime("现在是 %H:%M。")); callbacks[info.addAction("今天日期")]=self.overview; callbacks[info.addAction("今日概览")]=lambda:(self.overview(),QTimer.singleShot(2500,self.weather)); info.addSeparator(); callbacks[info.addAction("修改天气城市…")]=self.change_city
-        tools=menu.addMenu("⏱ 小工具"); callbacks[tools.addAction("打开计时面板")]=self.show_timer_window
-        callbacks[tools.addAction("快速提醒…")]=lambda:self.custom_timer(True);callbacks[tools.addAction("快速记事…")]=self.quick_note;callbacks[tools.addAction("查看笔记")]=self.show_notes;callbacks[tools.addAction("随机决定…")]=self.decide;callbacks[tools.addAction("掷骰子")]=lambda:self.say(f"掷到了 {random.randint(1,6)}！","shock");callbacks[tools.addAction("查看剪贴板")]=lambda:self.say(QApplication.clipboard().text()[:180] or "剪贴板是空的。","shock",8)
-        links=menu.addMenu("🔗 快捷入口")
-        for name,url in self.data["links"].items():
-            callbacks[links.addAction(name)]=lambda n=name,u=url:self.open_saved_link(n,u)
-        links.addSeparator();callbacks[links.addAction("微信")]=lambda:self.launch_app("weixin://","https://weixin.qq.com/");links.addSeparator();callbacks[links.addAction("⚙ 管理快捷入口…")]=self.show_shortcuts_window
-        capture=menu.addMenu("📷 截图与录屏");callbacks[capture.addAction("全屏截图")]=self.screenshot;callbacks[capture.addAction("打开录屏工具")]=self.screen_record
-        menu.addSeparator();callbacks[menu.addAction("⚙ 奶蛋设置中心")]=self.show_settings
-        quiet_action=menu.addAction("🤫 安静奶蛋");quiet_action.setCheckable(True);quiet_action.setChecked(bool(self.data.get("quiet")));callbacks[quiet_action]=lambda:self.set_quiet(not self.data.get("quiet"))
-        callbacks[menu.addAction("🥚 恢复正常大小" if self.tiny_mode else "🥚 隐藏成迷你蛋")]=self.toggle_tiny
-        autostart=menu.addAction("🚀 开机自动启动");autostart.setCheckable(True);autostart.setChecked(self.autostart_enabled());callbacks[autostart]=self.toggle_autostart
-        updates=menu.addMenu("🔄 软件更新");callbacks[updates.addAction("立即检查更新")]=lambda:self.check_for_updates(True);callbacks[updates.addAction("关闭自动检查" if self.data.get("auto_update",True) else "开启自动检查")]=self.toggle_auto_update;updates.addSeparator();callbacks[updates.addAction("恢复到更新前版本…")]=self.restore_previous_version
-        callbacks[menu.addAction("🔊 关闭语音播报" if self.data["speak"] else "🔈 开启语音播报")]=self.toggle_speech;callbacks[menu.addAction("退出奶蛋")]=QApplication.quit
-        selected=menu.exec(e.globalPos())
+                if key!="none":add(child,COSTUMES[key],wake(lambda k=key:(self.set_costume_mode("fixed"),self.set_costume(k))))
+        menu.addSeparator()
+        timers=submenu(menu,"计时与提醒","clock");add(timers,"打开计时面板",self.show_timer_window);add(timers,"快速提醒…",lambda:self.custom_timer(True))
+        notes=submenu(menu,"记事本","note");add(notes,"快速记一下…",self.quick_note);add(notes,"查看笔记",self.show_notes)
+        links=submenu(menu,"快捷入口","link")
+        for name,url in self.data["links"].items():add(links,name,lambda n=name,u=url:self.open_saved_link(n,u))
+        add(links,"微信",lambda:self.launch_app("weixin://","https://weixin.qq.com/"));links.addSeparator();add(links,"管理快捷入口…",self.show_shortcuts_window)
+        info=submenu(menu,"天气与时间","cloud");add(info,f"{self.data['city']} 天气",wake(self.weather));add(info,"当前时间",wake(lambda:self.say(datetime.now().strftime("现在是 %H:%M。"))));add(info,"今天日期",wake(self.overview));add(info,"今日概览",wake(lambda:(self.overview(),QTimer.singleShot(2500,self.weather))))
+        tools=submenu(menu,"小工具","tools");add(tools,"全屏截图",self.screenshot);add(tools,"打开录屏工具",self.screen_record);tools.addSeparator()
+        add(tools,"随机决定…",wake(self.decide));add(tools,"掷骰子",wake(lambda:self.say(f"掷到了 {random.randint(1,6)}！","shock")));add(tools,"查看剪贴板",wake(lambda:self.say(QApplication.clipboard().text()[:180] or "剪贴板是空的。","shock",8)))
+        menu.addSeparator()
+        add(menu,"恢复正常大小" if self.tiny_mode else "变成迷你蛋",self.toggle_tiny,"egg")
+        add(menu,"取消安静" if self.data.get("quiet") else "安静一会儿",lambda:self.set_quiet(not self.data.get("quiet")),"quiet")
+        add(menu,"设置",self.show_settings,"settings")
+        menu.addSeparator();add(menu,"退出奶蛋",QApplication.quit,"quit")
+        return menu,callbacks
+    def contextMenuEvent(self,e):
+        menu,callbacks=self.build_menu(); selected=menu.exec(e.globalPos())
         if selected in callbacks:callbacks[selected]()
     def toggle_pause(self):self.set_quiet(not self.data.get("quiet"))
     def toggle_speech(self):self.data["speak"]=not self.data["speak"];self.save_data();self.say("语音播报已"+("开启。" if self.data["speak"] else "关闭。"))
@@ -775,5 +796,5 @@ def main():
         try:
             import ctypes; ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Naidan.DesktopPet.v2")
         except (AttributeError,OSError):pass
-    app=QApplication(sys.argv);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False);pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
+    app=QApplication(sys.argv);apply_theme(app);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False);pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
 if __name__=="__main__":main()
