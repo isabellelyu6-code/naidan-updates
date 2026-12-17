@@ -32,7 +32,7 @@ py pet.py
 ## 一次打开多只（PowerShell）
 
 ```powershell
-1..3 | ForEach-Object { Start-Process pyw -ArgumentList "pet.py" }
+1..3 | ForEach-Object { Start-Process pyw -ArgumentList "pet.py --multi" }
 ```
 
 如果启动失败，不要关闭黑色窗口，把最后几行截图发给 ChatGPT。
@@ -40,6 +40,10 @@ py pet.py
 ## 生成独立 EXE
 
 双击 `build_exe_windows.bat`，等待自动安装打包工具并完成构建。完成后会出现 `奶蛋` 文件夹；请保留整个文件夹，并双击其中的 `奶蛋.exe`。文件夹版不依赖 Python，也不会显示黑色终端窗口，并且比单文件打包更不容易触发杀毒软件误报。
+
+- 默认只运行一只奶蛋：再次打开时，已在运行的奶蛋会提示“我已经在这里啦”。想同时开多只，给程序加 `--multi`。
+- 番茄钟专注结束后会自动开始 5 分钟休息，可在设置 → 行为里关闭。
+- 迷你蛋有提醒时会抖动，点一下就知道啦；迷你蛋的位置会被记住。
 
 ## 后台与数据
 

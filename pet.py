@@ -5,20 +5,21 @@ from datetime import datetime
 from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QImage, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QSlider, QSpinBox, QSystemTrayIcon, QTabWidget, QVBoxLayout, QWidget
 
 from ui import Toggle, apply_theme, icon, new_menu, submenu
 
 SCRIPT_ROOT=Path(__file__).resolve().parent; ROOT=Path(getattr(sys,"_MEIPASS",SCRIPT_ROOT)); ASSETS=ROOT/"assets"
-APP_VERSION="2.7.0"
+APP_VERSION="2.8.0"
 # A GitHub Releases API endpoint will be inserted after the user's publishing
 # repository is connected. pet_data.json can override it with update_api_url.
 UPDATE_API_URL="https://api.github.com/repos/isabellelyu6-code/naidan-updates/releases/latest"
 if getattr(sys,"frozen",False):
     DATA_DIR=Path(os.environ.get("APPDATA",Path.home()))/"奶蛋"; DATA_DIR.mkdir(parents=True,exist_ok=True); DATA=DATA_DIR/"pet_data.json"
 else: DATA=SCRIPT_ROOT/"pet_data.json"
-DEFAULT={"city":"London","quiet":False,"speak":False,"voice":"","voice_rate":0,"voice_language":"zh","notes":[],"pet_scale":70,"width_scale":100,"height_scale":100,"opacity":100,"layer_mode":"top","position_locked":False,"click_through":False,"click_action":"all","chatter":"low","screen_mode":"current","settings_v2_2":True,"saved_timers":[],"stopwatch_started":None,"auto_update":True,"update_api_url":"","skin_mode":"default","skin_color":"#f6c94f","costume_mode":"none","costume":"none","costume_interval":300,"deleted_links":[],"link_modes":{"GO":"desktop","Moodle":"desktop"},"links":{"ChatGPT":"https://chatgpt.com/","小红书":"https://www.xiaohongshu.com/","Portico":"https://evision.ucl.ac.uk/urd/sits.urd/run/siw_lgn","Gmail":"https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox","timetable":"https://timetable.ucl.ac.uk/my-timetable","GO":"https://ucl.ombiel.co.uk/campusm/home#menu","Moodle":"https://moodle.ucl.ac.uk/my/"}}
+DEFAULT={"city":"London","quiet":False,"speak":False,"voice":"","voice_rate":0,"voice_language":"zh","notes":[],"pet_scale":70,"width_scale":100,"height_scale":100,"opacity":100,"layer_mode":"top","position_locked":False,"click_through":False,"click_action":"all","chatter":"low","screen_mode":"current","settings_v2_2":True,"saved_timers":[],"stopwatch_started":None,"auto_update":True,"auto_break":True,"update_api_url":"","skin_mode":"default","skin_color":"#f6c94f","costume_mode":"none","costume":"none","costume_interval":300,"deleted_links":[],"link_modes":{"GO":"desktop","Moodle":"desktop"},"links":{"ChatGPT":"https://chatgpt.com/","小红书":"https://www.xiaohongshu.com/","Portico":"https://evision.ucl.ac.uk/urd/sits.urd/run/siw_lgn","Gmail":"https://mail.google.com/mail/u/0/?tab=rm&ogbl#inbox","timetable":"https://timetable.ucl.ac.uk/my-timetable","GO":"https://ucl.ombiel.co.uk/campusm/home#menu","Moodle":"https://moodle.ucl.ac.uk/my/"}}
 LEGACY_LINKS={"Imperial Blackboard","My Imperial","Imperial Outlook","YouTube","Spotify","Portical"}
 
 COSTUMES={
@@ -134,6 +135,8 @@ class SettingsWindow(QWidget):
         reset=QPushButton("恢复默认外观");reset.clicked.connect(self.reset_appearance);form.addRow("",reset)
         bform=page("行为")
         self.quiet=Toggle("安静奶蛋（不走动，仍会说话）");self.quiet.setChecked(bool(pet.data.get("quiet")));self.quiet.toggled.connect(pet.set_quiet);bform.addRow(self.quiet)
+        self.start_mini=Toggle("启动时先变成迷你蛋");self.start_mini.setChecked(bool(pet.data.get("start_mini",True)));self.start_mini.toggled.connect(lambda v:self.set_value("start_mini",v));bform.addRow(self.start_mini)
+        self.auto_break=Toggle("专注结束后自动开始休息");self.auto_break.setChecked(bool(pet.data.get("auto_break",True)));self.auto_break.toggled.connect(lambda v:self.set_value("auto_break",v));bform.addRow(self.auto_break)
         self.locked=Toggle("锁定位置（禁止拖动）");self.locked.setChecked(bool(pet.data.get("position_locked")));self.locked.toggled.connect(lambda v:self.set_value("position_locked",v));bform.addRow(self.locked)
         self.clickthrough=Toggle("点击穿透（可从托盘关闭）");self.clickthrough.setChecked(bool(pet.data.get("click_through")));self.clickthrough.toggled.connect(pet.set_click_through);bform.addRow(self.clickthrough)
         self.click_action=QComboBox();self.click_action.addItems(["不触发任何变化","只随机表情","只随机装扮（每点一次换一个）","随机表情和动作","表情、动作和装扮全部随机"]);self.click_action.setCurrentIndex({"none":0,"expression":1,"costume":2,"expression_action":3,"all":4}.get(pet.data.get("click_action","all"),4));self.click_action.currentIndexChanged.connect(lambda i:self.set_value("click_action",("none","expression","costume","expression_action","all")[i]));bform.addRow("单击奶蛋",self.click_action)
@@ -244,9 +247,16 @@ class FuzzyPet(QWidget):
         self.record_watch_started=0.; self.record_candidate=None; self.record_size=-1; self.record_stable=0; self.size_window=None; self.settings_window=None; self.timer_window=None
         self.apply_window_mode(False);self.setWindowOpacity(float(self.data.get("opacity",100))/100);self.schedule_chatter()
         self.update_window_size(); b=QApplication.primaryScreen().availableGeometry(); self.move(b.right()-self.width()-25,b.bottom()-self.height()+5)
-        self.toggle_tiny()
+        if self.data.get("start_mini",True):self.toggle_tiny()
         self.timer=QTimer(self); self.timer.setInterval(40); self.timer.timeout.connect(self.tick); self.timer.start()
         if self.data.get("auto_update",True): QTimer.singleShot(3500,lambda:self.check_for_updates(False))
+    def start_single_instance(self):
+        self.server=QLocalServer(self); QLocalServer.removeServer(SERVER_NAME)
+        if self.server.listen(SERVER_NAME):self.server.newConnection.connect(self.second_launch)
+    def second_launch(self):
+        connection=self.server.nextPendingConnection()
+        if connection:connection.close()
+        self.show(); self.raise_(); self.say("我已经在这里啦。","happy",5)
     def save_data(self):
         try: DATA.write_text(json.dumps(self.data,ensure_ascii=False,indent=2),encoding="utf-8")
         except OSError: pass
@@ -328,6 +338,8 @@ class FuzzyPet(QWidget):
         if getattr(self,"tray_quiet",None):self.tray_quiet.setChecked(bool(enabled))
     def ring(self,message):
         QApplication.beep(); QTimer.singleShot(350,QApplication.beep); QTimer.singleShot(700,QApplication.beep)
+        if "专注结束" in message and self.data.get("auto_break",True):
+            self.timers.append((time.time()+300,"5 分钟休息结束啦！")); self.save_timer_state(); message+="\n已自动开始 5 分钟休息"
         previous=self.alarm_text.replace("\n（点一下知道啦）","")
         self.alarm_text=(previous+"\n" if previous else "")+message+"\n（点一下知道啦）"
         self.hop_started=time.monotonic()
@@ -386,7 +398,8 @@ class FuzzyPet(QWidget):
         now=time.monotonic(); p=QPainter(self); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
         if self.tiny_mode:
             frame=self.frames["roll"].scaled(64,64,Qt.KeepAspectRatio,Qt.SmoothTransformation)
-            egg_x=self.width()-78+(78-frame.width())//2; egg_y=self.height()-78+(78-frame.height())//2
+            shake=round(3*math.sin(now*22)) if self.alarm_text else 0
+            egg_x=self.width()-78+(78-frame.width())//2+shake; egg_y=self.height()-78+(78-frame.height())//2
             p.drawPixmap(egg_x,egg_y,frame)
             text=self.shown_text()
             if text:
@@ -665,15 +678,13 @@ class FuzzyPet(QWidget):
     def toggle_tiny(self):
         if not self.tiny_mode:
             self.normal_pos=self.pos(); self.tiny_mode=True; self.paused=True; self.walking=False; self.setFixedSize(78,78)
-            b=self.bounds(); self.move(b.right()-self.width()+1,b.bottom()-self.height()+1)
+            b=self.bounds(); dx,dy=self.data.get("mini_offset",[0,0]); self.move(b.right()-self.width()+1-int(dx),b.bottom()-self.height()+1-int(dy))
         else:
             self.tiny_mode=False; w,h=self.render_size(); self.setFixedSize(max(330,w+50),max(350,h+105)); self.move(self.normal_pos); self.paused=bool(self.data.get("quiet")); self.update_window_size()
         self.update()
     def show_size_settings(self):
-        if self.tiny_mode:self.toggle_tiny()
         self.size_window=SizeWindow(self); self.size_window.show(); self.size_window.raise_()
     def show_settings(self):
-        if self.tiny_mode:self.toggle_tiny()
         self.settings_window=SettingsWindow(self);self.settings_window.show();self.settings_window.raise_();self.settings_window.activateWindow()
     def show_timer_window(self):
         self.timer_window=TimerWindow(self); self.timer_window.show(); self.timer_window.raise_()
@@ -741,6 +752,8 @@ class FuzzyPet(QWidget):
         if e.button()!=Qt.LeftButton:return
         if self.alarm_text and not self.dragging:
             self.alarm_text="";self.fit_tiny();self.update();e.accept();return
+        if self.dragging and self.tiny_mode:
+            b=self.bounds();g=self.geometry();self.data["mini_offset"]=[max(0,b.right()+1-g.right()-1),max(0,b.bottom()+1-g.bottom()-1)];self.save_data()
         if self.dragging:
             self.dragging=False;self.walking=False;self.rolling_until=0.;self.roll_speed=0.;self.next_decision=time.monotonic()+8;self.last_interaction=time.monotonic()
         elif time.monotonic()-self.press_time<1 and not self.tiny_mode:
@@ -820,6 +833,13 @@ class FuzzyPet(QWidget):
         city,ok=QInputDialog.getText(self,"天气城市","输入城市英文名：",text=self.data["city"])
         if ok and city.strip():self.data["city"]=city.strip();self.save_data();self.say("天气城市改成 "+city.strip()+" 啦！")
 
+SERVER_NAME="Naidan.DesktopPet.single"
+def already_running():
+    """已经有一只在运行：通知它一声，自己直接退出。"""
+    socket=QLocalSocket(); socket.connectToServer(SERVER_NAME)
+    if socket.waitForConnected(400):
+        socket.write(b"show"); socket.flush(); socket.waitForBytesWritten(400); socket.disconnectFromServer(); return True
+    return False
 def smoke_test(app):
     """打包后自检：在临时目录里把主要界面都打开一遍。"""
     global DATA
@@ -839,5 +859,8 @@ def main():
         except (AttributeError,OSError):pass
     app=QApplication(sys.argv);apply_theme(app);app.setWindowIcon(QIcon(str(ASSETS/"奶蛋.ico")));app.setQuitOnLastWindowClosed(False)
     if "--smoke-test" in sys.argv:sys.exit(smoke_test(app))
-    pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show();app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
+    if "--multi" not in sys.argv and already_running():sys.exit(0)
+    pet=FuzzyPet();pet.enable_autostart_once();pet.setup_tray();pet.show()
+    if "--multi" not in sys.argv:pet.start_single_instance()
+    app.aboutToQuit.connect(pet.save_timer_state);sys.exit(app.exec())
 if __name__=="__main__":main()
