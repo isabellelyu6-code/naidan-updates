@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QCheckBox, QMenu
 
-BG="#FFFBF2"; CARD="#FFFFFF"; TEXT="#453928"; MUTED="#9A8C76"; LINE="#F0E4C8"; YOLK="#F4B942"; SOFT="#FFF0C7"
+BG="#FFFDF8"; CARD="#FFFFFF"; TEXT="#453928"; MUTED="#9A8C76"; LINE="#F4ECD8"; YOLK="#F9DA8B"; SOFT="#FFF6DC"
 
 # 24x24 线条图标
 ICONS={
@@ -71,7 +71,7 @@ def apply_theme(app):
     if translator.load("qtbase_zh_CN",QLibraryInfo.path(QLibraryInfo.TranslationsPath)):app.installTranslator(translator)
     folder=Path(tempfile.gettempdir())/"naidan_ui"; folder.mkdir(exist_ok=True)
     down=_asset(folder,"down",'<path d="M6 9l6 6 6-6"/>',MUTED); up=_asset(folder,"up",'<path d="M6 15l6-6 6 6"/>',MUTED)
-    right=_asset(folder,"right",'<path d="M9 6l6 6-6 6"/>',MUTED); check=_asset(folder,"check",'<path d="M5 12.500l4.500 4.500L19 7.500"/>',"#D9951B")
+    right=_asset(folder,"right",'<path d="M9 6l6 6-6 6"/>',MUTED); check=_asset(folder,"check",'<path d="M5 12.500l4.500 4.500L19 7.500"/>',"#D9A83A")
     app.setStyleSheet(f"""
     QWidget {{ font-family:"Microsoft YaHei UI","Noto Sans CJK SC"; font-size:13px; color:{TEXT}; }}
     QMenu {{ background:{CARD}; border:1px solid {LINE}; border-radius:12px; padding:6px; }}
@@ -84,7 +84,7 @@ def apply_theme(app):
     QMenu::indicator:checked {{ image:url({check}); }}
     QPushButton {{ background:{CARD}; border:1px solid {LINE}; border-radius:9px; padding:7px 16px; }}
     QPushButton:hover {{ background:{SOFT}; border-color:{YOLK}; }}
-    QPushButton:pressed {{ background:#FFE6A3; }}
+    QPushButton:pressed {{ background:#FFEFC2; }}
     QPushButton:default, QPushButton#primary {{ background:{YOLK}; border-color:{YOLK}; font-weight:600; }}
     QLineEdit, QPlainTextEdit, QListWidget, QSpinBox, QComboBox {{ background:{CARD}; border:1px solid {LINE}; border-radius:9px; padding:5px 9px; selection-background-color:{SOFT}; selection-color:{TEXT}; }}
     QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color:{YOLK}; }}
